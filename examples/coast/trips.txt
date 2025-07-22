@@ -1,0 +1,6 @@
+route_id,service_id,trip_id
+N,week,N5
+L,sat,L2
+X,special,X9
+X,sat,X3
+X,sat,X7

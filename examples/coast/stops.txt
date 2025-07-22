@@ -1,0 +1,5 @@
+stop_id,stop_name,stop_lat,stop_lon
+PIER,East Pier,0.10,0.10
+JCT,Mill Junction,0.13,0.15
+HILL,Hill Road,0.20,0.25
+BAY,West Bay,0.15,0.18
