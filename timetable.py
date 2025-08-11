@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from board import seconds
+from interchange import Interchange
 
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
@@ -23,6 +24,8 @@ def read_tables(source):
         "stop_times": "trip_id stop_sequence stop_id arrival_time departure_time",
         "calendar": "service_id start_date end_date " + " ".join(DAYS),
         "calendar_dates": "service_id date exception_type",
+        "transfers": "from_stop_id to_stop_id",
+        "feed_info": "",
     }
     archive = None if source.is_dir() else ZipFile(source)
     try:
@@ -31,7 +34,12 @@ def read_tables(source):
             raise ValueError("frequency-based service is unsupported")
         for table, columns in required.items():
             filename = table + ".txt"
-            if filename not in names and table.startswith("calendar"):
+            if filename not in names and table in {
+                "calendar",
+                "calendar_dates",
+                "transfers",
+                "feed_info",
+            }:
                 tables[table] = []
                 continue
             if names.count(filename) != 1:
@@ -165,6 +173,32 @@ class Feed:
     stops: dict[str, str]
     calendar: Calendar
     trips: list[Trip]
+    network: Interchange
+    advertised: tuple[date, date] | None
+
+    @property
+    def span(self):
+        edges = [
+            day
+            for start, end, _ in self.calendar.weeks.values()
+            for day in (start, end)
+        ]
+        edges.extend(
+            day for (_, day), active in self.calendar.exceptions.items() if active
+        )
+        if not edges:
+            raise ValueError("no dated service in this timetable")
+        return min(edges), max(edges)
+
+    @property
+    def warning(self):
+        if self.advertised is None:
+            return None
+        start, end = self.advertised
+        first, last = self.span
+        if last < start or first > end:
+            return f"feed_info {start}..{end} does not overlap calendar {first}..{last}. Using service dates."
+        return None
 
 
 def load(source):
@@ -178,7 +212,17 @@ def load(source):
         raise ValueError("unknown agency time zone") from e
     calendar = Calendar.read(data["calendar"], data["calendar_dates"])
     known = set(calendar.weeks) | {key[0] for key in calendar.exceptions}
-    stops = {sid: s["stop_name"] for sid, s in keyed(data["stops"], "stop_id").items()}
+    stop_rows = keyed(data["stops"], "stop_id")
+    stops = {sid: s["stop_name"] for sid, s in stop_rows.items()}
+    network = Interchange.read(stop_rows, data["transfers"])
+    advertised = None
+    if data["feed_info"]:
+        info = data["feed_info"][0]
+        if info.get("feed_start_date") and info.get("feed_end_date"):
+            advertised = (
+                as_date(info["feed_start_date"]),
+                as_date(info["feed_end_date"]),
+            )
     trips = keyed(data["trips"], "trip_id")
     calls = {trip: [] for trip in trips}
     for row in data["stop_times"]:
@@ -200,7 +244,7 @@ def load(source):
         result.append(
             Trip(code, trip["route_id"], trip["service_id"], tuple(stops_on_trip))
         )
-    return Feed(zone, stops, calendar, result)
+    return Feed(zone, stops, calendar, result, network, advertised)
 
 
 def zero(day, zone):

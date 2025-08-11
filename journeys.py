@@ -48,23 +48,19 @@ class Window:
                 self.runs.append(Run(day, trip, origin))
             day += timedelta(days=1)
 
-    def check(self, stop):
-        if stop not in self.feed.stops:
-            raise ValueError(f"unknown stop {stop}")
-
     def departures(self, source):
-        self.check(source)
+        platforms = self.feed.network.at(source)
         rows = []
         for run in self.runs:
             terminal = None
             for call in reversed(run.trip.calls):
-                if call.stop == source and call.pickup and terminal:
+                if call.stop in platforms and call.pickup and terminal:
                     departure = run.origin + timedelta(seconds=call.departure)
                     if self.start <= departure <= self.until:
                         rows.append(
                             Ride(
                                 run,
-                                source,
+                                call.stop,
                                 departure,
                                 terminal.stop,
                                 run.origin + timedelta(seconds=terminal.arrival),
@@ -75,40 +71,63 @@ class Window:
         return sorted(rows, key=lambda r: (r.depart, r.run.trip.code, r.run.day))
 
     def journey(self, source, target, changes=1, buffer=3):
-        self.check(source)
-        self.check(target)
-        if source == target:
+        network = self.feed.network
+        starts = set(network.at(source))
+        ends = set(network.at(target))
+        if starts & ends:
             raise ValueError("choose a different destination")
         if not 0 <= changes <= 5 or not 0 <= buffer <= 1440:
             raise ValueError("allow 0 to 5 changes and a 0 to 1440 minute buffer")
-        best = {source: (self.start, ())}
-        wait = timedelta(minutes=buffer)
-        for _ in range(changes + 1):
-            # One scan adds at most one ride. Freeze labels while scanning
-            # trips to keep results independent of the order in trips.txt.
-            updated = best.copy()
+
+        frontier = {}
+        winner = ()
+        for round_number in range(changes + 1):
+            # Each round adds exactly one ride. Preserve arrival labels
+            # by incoming route (or trip) because transfer permissions vary.
+            updated = {}
             for run in self.runs:
                 aboard = None
+                key = run.trip.code if network.by_trip else run.trip.route
                 for call in run.trip.calls:
                     arrival = run.origin + timedelta(seconds=call.arrival)
                     if arrival > self.until:
                         break
-                    existing = updated.get(call.stop)
-                    if (
-                        aboard
-                        and call.drop
-                        and (existing is None or arrival < existing[0])
-                    ):
-                        start, depart, legs = aboard
-                        ride = Ride(run, start, depart, call.stop, arrival)
-                        updated[call.stop] = (arrival, (*legs, ride))
-                    if aboard or not call.pickup or call.stop not in best:
+                    if aboard and call.drop:
+                        options = updated.setdefault(call.stop, {})
+                        prior = options.get(key)
+                        if not prior or arrival < prior[-1].arrive:
+                            start, depart, legs = aboard
+                            ride = Ride(run, start, depart, call.stop, arrival)
+                            path = (*legs, ride)
+                            options[key] = path
+                            if call.stop in ends and (
+                                not winner or arrival < winner[-1].arrive
+                            ):
+                                winner = path
+                    if aboard or not call.pickup:
                         continue
-                    ready, legs = best[call.stop]
                     depart = run.origin + timedelta(seconds=call.departure)
-                    if ready + (wait if legs else timedelta()) <= depart:
-                        aboard = (call.stop, depart, legs)
-            if updated == best:
+                    if depart < self.start or depart > self.until:
+                        continue
+                    if round_number == 0:
+                        if call.stop in starts:
+                            aboard = (call.stop, depart, ())
+                        continue
+                    for src in network.origins(call.stop):
+                        for path in frontier.get(src, {}).values():
+                            last = path[-1]
+                            required = network.seconds(
+                                src, call.stop, last.run.trip, run.trip, buffer * 60
+                            )
+                            if (
+                                required is not None
+                                and last.arrive + timedelta(seconds=required) <= depart
+                            ):
+                                aboard = (call.stop, depart, path)
+                                break
+                        if aboard:
+                            break
+            if not updated:
                 break
-            best = updated
-        return best[target][1] if target in best else ()
+            frontier = updated
+        return winner
