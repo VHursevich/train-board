@@ -18,10 +18,16 @@ Try these variations.
 - Add `--to HILL --buffer 5` or `--to HILL --changes 0` and the direct train wins.
 - Move the query to `2026-07-25T00:55Z`. The previous Friday's night train was cancelled by a calendar exception.
 
+## Try a public timetable
+
+The [Bay Area Rapid Transit case study](PUBLIC-FEED.md) checks two platforms after midnight and a change to the airport connector. It shows how to verify the result independently against local CSV rows, including a day when the regular service calendar is overridden. The ZIP is downloaded separately.
+
 ## Read another timetable
 
 Use Python 3.11 or later with IANA time zone data. Pass a directory or a trusted ZIP containing the schedule files at its root. The query takes a stop ID and an ISO timestamp with an explicit UTC offset. Results are tab-separated and use the agency's time zone. The service-day column identifies the operating date even when the displayed departure occurs a day later.
 
+    python3 junction.py examples/coast --describe
+    python3 junction.py examples/coast --find mill
     python3 junction.py schedule.zip ORIGIN 2026-07-18T08:30:00+02:00 --minutes 120
     python3 junction.py schedule.zip ORIGIN 2026-07-18T08:30:00+02:00 --to DEST --changes 2 --buffer 6
 
@@ -31,9 +37,13 @@ Use Python 3.11 or later with IANA time zone data. Pass a directory or a trusted
 
 This is a fixed-schedule subset of the [GTFS Schedule reference](https://gtfs.org/documentation/schedule/reference/). It reads agency, stops, trips, stop times, calendar and calendar dates. Either calendar table can stand alone. It uses local noon minus twelve elapsed hours for the service-day clock and carries out comparisons in UTC, including on daylight-saving transition days.
 
-The planner keeps the earliest reachable time and trip sequence at each stop. One scan over the active trips allows one additional ride. Each scan reads the previous round's arrivals, so the order of the rows in the trip file cannot create an extra connection. Ties across rounds retain the journey with fewer rides.
+Use a station ID to search all its boarding platforms or supply one platform ID to be specific. Entrances are excluded. The departure board shows the final stop where regular alighting is permitted. If the optional feed metadata and the service calendar have disjoint date ranges, the CLI warns on stderr and follows service dates.
 
-Only regular pickup and drop-off are used. Every call needs explicit arrival and departure times below 48 hours. Agencies must share one time zone. Frequency-based feeds are rejected. Only exact stop IDs connect, with a fixed transfer buffer. The calculation ignores transfers.txt, pathways, booking rules, fares, live changes and accessibility. Confirm connections separately before travelling. Input tables are held in memory.
+The planner keeps the earliest arrivals by platform and incoming route, or by incoming trip when the transfer rules distinguish them. A later arrival can be the first train allowed to connect. Each scan adds one ride and uses only the preceding round's arrivals. Equal arrival times across rounds favour fewer rides.
+
+At a single stop the default minimum connection is the chosen buffer. Changes between distinct platforms require an explicit directed transfer. Station-level rules expand to their child platforms. The most specific matching trip or route rule applies. Types 0 and 1 retain the chosen buffer, type 2 raises it to any larger published minimum, and type 3 prohibits the connection. In-seat transfers are unsupported. The planner uses published times and does not model a train waiting for a delayed connection.
+
+Only regular pickup and drop-off are used. Every call needs explicit arrival and departure times below 48 hours. Agencies must share one time zone. Frequency-based feeds are rejected. The calculation ignores pathways, booking rules, fares, live changes and accessibility. Confirm connections separately before travelling. Input tables are held in memory.
 
 ## A quick board from a pipe
 
